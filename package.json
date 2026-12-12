@@ -1,0 +1,97 @@
+{
+  "name": "@paymos/valibot",
+  "version": "1.0.0",
+  "description": "Official Valibot v1 modular schemas, RFC 9457 Problem Details formatting, Web Crypto HMAC-SHA256 signing, and fail-closed webhook verification for Paymos custodial crypto payment processing (USDT, USDC, USD1, DAI, and gold-backed XAUT across 13 deposit networks and 11 withdrawal networks).",
+  "keywords": [
+    "valibot",
+    "valibot-v1",
+    "standard-schema",
+    "paymos",
+    "schema",
+    "validation",
+    "typescript",
+    "payments",
+    "crypto",
+    "stablecoins",
+    "usdt",
+    "usdc",
+    "xaut",
+    "webhooks",
+    "rfc9457"
+  ],
+  "homepage": "https://paymos.io/docs/server-sdks",
+  "bugs": {
+    "url": "https://github.com/Paymos-labs/valibot-paymos/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Paymos-labs/valibot-paymos.git"
+  },
+  "license": "MIT",
+  "author": "Paymos Labs <alex@paymos.io>",
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./schemas": {
+      "import": {
+        "types": "./dist/esm/schemas.d.ts",
+        "default": "./dist/esm/schemas.js"
+      },
+      "require": {
+        "types": "./dist/cjs/schemas.d.ts",
+        "default": "./dist/cjs/schemas.js"
+      }
+    },
+    "./webhooks": {
+      "import": {
+        "types": "./dist/esm/webhooks.d.ts",
+        "default": "./dist/esm/webhooks.js"
+      },
+      "require": {
+        "types": "./dist/cjs/webhooks.d.ts",
+        "default": "./dist/cjs/webhooks.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+  },
+  "peerDependencies": {
+    "valibot": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.0",
+    "valibot": "^1.6.0",
+    "vitest": "^3.2.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

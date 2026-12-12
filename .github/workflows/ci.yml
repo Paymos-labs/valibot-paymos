@@ -1,0 +1,205 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build dual ESM + CJS
+        run: npm run build
+
+      - name: Run tests
+        run: npm test
+
+      - name: Verify zero .map files and zero node:* imports in built dist/
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+              e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]
+            );
+            const files = walk('dist');
+            const maps = files.filter((f) => f.endsWith('.map'));
+            if (maps.length) throw new Error('Found .map files: ' + maps.join(', '));
+            for (const jsFile of files.filter((f) => f.endsWith('.js'))) {
+              const src = fs.readFileSync(jsFile, 'utf8');
+              if (/(?:from|require)\s*\(?['\"]node:/.test(src)) {
+                throw new Error('Unexpected node:* import in ' + jsFile);
+              }
+            }
+            console.log('Zero .map files and zero node:* runtime imports verified');
+          "
+
+      - name: Verify packed tarball ESM, CJS (.cts), and Node-only (no DOM) strict declarations (--strict --skipLibCheck false --exactOptionalPropertyTypes)
+        run: |
+          TARBALL="$(pwd)/$(npm pack --silent | tail -n 1)"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          cd "$TMPDIR"
+          npm init -y --silent >/dev/null
+          npm pkg set type=module
+          npm install --no-audit --no-fund "$TARBALL" valibot@^1.0.0 typescript@^5.8.0 @types/node@^22.10.0
+
+          cat <<'EOF' > verify.ts
+          import * as v from "valibot";
+          import {
+            createInvoiceInputSchema,
+            createWithdrawalInputSchema,
+            createRefundInputSchema,
+            paymosPaginatedResponseSchema,
+            paymosInvoiceSchema,
+            paymosProblemDetailsSchema,
+            paymosWebhookEventSchema,
+            signPaymosRequest,
+            formatValibotProblemDetails,
+            type PaymosProblemDetails,
+          } from "@paymos/valibot";
+          import {
+            PAYMOS_DEPOSIT_NETWORKS,
+            PAYMOS_WITHDRAWAL_NETWORKS,
+            PAYMOS_FIAT_CURRENCIES,
+            PAYMOS_WEBHOOK_EVENTS,
+            paymosDecimalAmountSchema,
+            parsePaymosWebhookEvent,
+          } from "@paymos/valibot/schemas";
+          import {
+            verifyAndParsePaymosWebhook,
+            createPaymosWebhookHandler,
+            PaymosWebhookError,
+            toProblemDetails,
+          } from "@paymos/valibot/webhooks";
+
+          type InvoiceInput = v.InferInput<typeof createInvoiceInputSchema>;
+          type WithdrawalInput = v.InferInput<typeof createWithdrawalInputSchema>;
+          type PaginatedInvoices = v.InferOutput<
+            ReturnType<typeof paymosPaginatedResponseSchema<typeof paymosInvoiceSchema>>
+          >;
+
+          const inv: InvoiceInput = v.parse(createInvoiceInputSchema, {
+            project_id: "prj_1",
+            amount: "10.00",
+            currency: "USD",
+            external_order_id: "ord-ci-1",
+          });
+          if (inv.project_id !== "prj_1") throw new Error("invoice parse failed");
+
+          const parsedProblem: PaymosProblemDetails = v.parse(paymosProblemDetailsSchema, {
+            type: "about:blank",
+            title: "Bad Request",
+            status: 400,
+            detail: "Invalid field.",
+            code: "validation_error",
+            field: null,
+          });
+          if (parsedProblem.status !== 400) throw new Error("problem parse failed");
+
+          const paginatedSchema = paymosPaginatedResponseSchema(paymosInvoiceSchema);
+          const page: PaginatedInvoices = v.parse(paginatedSchema, { items: [], next_cursor: null });
+          if (page.next_cursor !== null) throw new Error("paginated parse failed");
+
+          const badWdr = v.safeParse(createWithdrawalInputSchema, {
+            destination_address: "alice.near",
+            network: "NEAR",
+            currency: "USDT",
+            amount: "10.00",
+            external_order_id: "wdr-near",
+          });
+          if (badWdr.success) throw new Error("NEAR withdrawal should fail");
+          const problem = formatValibotProblemDetails(badWdr.issues);
+          if (problem.status !== 400) throw new Error("problem status");
+
+          const std = paymosDecimalAmountSchema["~standard"].validate("42.50");
+          if ("issues" in std && std.issues) throw new Error("standard schema failed");
+
+          if (PAYMOS_DEPOSIT_NETWORKS.length !== 13) throw new Error("deposit count");
+          if (PAYMOS_WITHDRAWAL_NETWORKS.length !== 11) throw new Error("withdrawal count");
+          if (PAYMOS_FIAT_CURRENCIES.length !== 45) throw new Error("fiat count");
+          if (PAYMOS_WEBHOOK_EVENTS.length !== 18) throw new Error("webhook events count");
+
+          const parsedEvent = parsePaymosWebhookEvent({
+            event_id: "evt_ci_1",
+            event_type: "invoice.paid",
+            version: 1,
+            occurred_at: 1700000000,
+            data: { invoice_id: "inv_ci_1" },
+          });
+          if (parsedEvent.event_type !== "invoice.paid") throw new Error("event narrow");
+
+          const handler = createPaymosWebhookHandler({ secret: "whsec_ci", onEvent: () => undefined });
+          if (typeof handler !== "function") throw new Error("handler");
+          if (typeof verifyAndParsePaymosWebhook !== "function") throw new Error("verify");
+          if (typeof signPaymosRequest !== "function") throw new Error("sign");
+          if (toProblemDetails(new PaymosWebhookError("invalid_signature")).status !== 401) {
+            throw new Error("toProblemDetails");
+          }
+
+          const _neg = (): WithdrawalInput => ({
+            destination_address: "alice.near",
+            // @ts-expect-error - deposit-only NEAR must fail compilation
+            network: "NEAR",
+            currency: "USDT",
+            amount: "10.00",
+            external_order_id: "wdr-neg",
+          });
+          void _neg;
+          void createRefundInputSchema;
+          void paymosWebhookEventSchema;
+          console.log("STRICT_DECLARATIONS_AND_ESM_OK");
+          EOF
+
+          cat <<'EOF' > verify-cjs.cts
+          import * as v from "valibot";
+          import * as root from "@paymos/valibot";
+          import * as schemas from "@paymos/valibot/schemas";
+          import * as webhooks from "@paymos/valibot/webhooks";
+
+          const parsed = v.parse(schemas.createInvoiceInputSchema, {
+            project_id: "prj_1",
+            amount: "10.00",
+            currency: "USD",
+            external_order_id: "ord-cjs-1",
+          });
+          if (parsed.project_id !== "prj_1") throw new Error("cjs parse failed");
+          const h = webhooks.createPaymosWebhookHandler({ secret: "whsec_ci", onEvent: () => undefined });
+          if (typeof h !== "function" || typeof root.signPaymosRequest !== "function") {
+            throw new Error("cjs exports failed");
+          }
+          console.log("STRICT_CJS_DECLARATIONS_OK");
+          EOF
+
+          # 1. Pure Node.js (lib ES2022 + @types/node, NO DOM) strict declaration check (ESM + CJS)
+          npx tsc --noEmit --strict --skipLibCheck false --exactOptionalPropertyTypes --target ES2022 --lib ES2022 --types node --module NodeNext --moduleResolution NodeNext verify.ts verify-cjs.cts
+          # 2. Browser + Node (lib ES2022,DOM) strict declaration check + emit + run both ESM and CJS
+          npx tsc --strict --skipLibCheck false --exactOptionalPropertyTypes --target ES2022 --lib ES2022,DOM --module NodeNext --moduleResolution NodeNext verify.ts verify-cjs.cts
+          node verify.js
+          node verify-cjs.cjs
+
+      - name: Verify npm package contents
+        run: npm pack --dry-run
