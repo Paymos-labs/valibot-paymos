@@ -1,6 +1,6 @@
 {
   "name": "@paymos/valibot",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Official Valibot v1 modular schemas, RFC 9457 Problem Details formatting, Web Crypto HMAC-SHA256 signing, and fail-closed webhook verification for Paymos custodial crypto payment processing (USDT, USDC, USD1, DAI, and gold-backed XAUT across 13 deposit networks and 11 withdrawal networks).",
   "keywords": [
     "valibot",
